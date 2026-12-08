@@ -89,7 +89,7 @@ jobs:
           merge-multiple: true
       - name: Sign packslip
         id: packslip
-        uses: jdx/packslip@7b32cd29a9240927882ee18b3db1dcfd8e0328b4 # v1.7.0
+        uses: jdx/packslip@85105b1b987eb6f1e7c90e8a7bb84ac204370749 # v1.11.6
         with:
           artifacts: artifacts/*
           bin: typdiff
