@@ -54,7 +54,28 @@ pub fn diff(old_blocks: &[Block], new_blocks: &[Block]) -> Vec<DiffResult> {
         }
     }
 
-    results
+    keep_labels_attached(results)
+}
+
+/// Move deleted blocks after any standalone label that follows them. A label
+/// attaches to the block before it, which must be a block of the new document.
+fn keep_labels_attached(results: Vec<DiffResult>) -> Vec<DiffResult> {
+    let mut out = Vec::with_capacity(results.len());
+    let mut deleted = Vec::new();
+    for result in results {
+        match &result {
+            DiffResult::Deleted(_) => deleted.push(result),
+            DiffResult::Added(b) | DiffResult::Unchanged(b) if is_label_only(b) => {
+                out.push(result);
+            }
+            _ => {
+                out.append(&mut deleted);
+                out.push(result);
+            }
+        }
+    }
+    out.append(&mut deleted);
+    out
 }
 
 /// Compute character-level similarity ratio between two strings (0.0–1.0).
@@ -121,13 +142,9 @@ fn process_replace(old_range: &[Block], new_range: &[Block], results: &mut Vec<D
 
     // New blocks in order — Modified if matched, Added if unmatched.
     for (ni, new_b) in new_range.iter().enumerate() {
-        // A standalone label attaches to the block before it, so hold deleted
-        // blocks back until after the label.
-        if !is_label_only(new_b) {
-            let next_match = upcoming.peek().copied().unwrap_or(old_range.len());
-            results.extend(deleted_between(next_old, next_match));
-            next_old = next_old.max(next_match);
-        }
+        let next_match = upcoming.peek().copied().unwrap_or(old_range.len());
+        results.extend(deleted_between(next_old, next_match));
+        next_old = next_old.max(next_match);
 
         if let Some(oi) = matched_new[ni] {
             upcoming.next();
