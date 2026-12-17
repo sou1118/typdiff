@@ -117,17 +117,20 @@ fn process_replace(old_range: &[Block], new_range: &[Block], results: &mut Vec<D
             .map(|oi| DiffResult::Deleted(old_range[oi].clone()))
     };
     let mut next_old = 0;
+    let mut upcoming = matched_new.iter().copied().flatten().peekable();
 
     // New blocks in order — Modified if matched, Added if unmatched.
     for (ni, new_b) in new_range.iter().enumerate() {
-        let next_match = matched_new[ni..]
-            .iter()
-            .find_map(|m| *m)
-            .unwrap_or(old_range.len());
-        results.extend(deleted_between(next_old, next_match));
-        next_old = next_old.max(next_match);
+        // A standalone label attaches to the block before it, so hold deleted
+        // blocks back until after the label.
+        if !is_label_only(new_b) {
+            let next_match = upcoming.peek().copied().unwrap_or(old_range.len());
+            results.extend(deleted_between(next_old, next_match));
+            next_old = next_old.max(next_match);
+        }
 
         if let Some(oi) = matched_new[ni] {
+            upcoming.next();
             let old_b = &old_range[oi];
             let old_text = old_b.diff_text().unwrap();
             let new_text = new_b.diff_text().unwrap();
@@ -141,6 +144,11 @@ fn process_replace(old_range: &[Block], new_range: &[Block], results: &mut Vec<D
         }
     }
     results.extend(deleted_between(next_old, old_range.len()));
+}
+
+/// True for a paragraph that holds only a Typst label `<...>`.
+fn is_label_only(block: &Block) -> bool {
+    matches!(block, Block::Paragraph { source_text } if TypstLabel::is_only(source_text))
 }
 
 /// Tokenize text for diffing: ASCII alphanumeric runs form word tokens,

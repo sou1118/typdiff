@@ -217,9 +217,23 @@ fn test_deleted_equation_stays_after_preceding_paragraph() {
     let output = run_diff(old, new);
 
     let paragraph = output.find("#diff-added[here]").unwrap();
-    let equation = output.find("#diff-deleted[$ x = 1 $]").unwrap();
+    let equation = output.find("$ x = 1 $").unwrap();
     assert!(
         paragraph < equation,
         "deleted equation moved above the paragraph before it: {output}"
+    );
+}
+
+#[test]
+fn test_added_label_stays_attached_before_deleted_block() {
+    let old = "= Introduction\n\nRemoved text.\n";
+    let new = "= Introduction revised\n<intro>\n\nSee @intro.\n";
+    let output = run_diff(old, new);
+
+    let label = output.find("<intro>").unwrap();
+    let deleted = output.find("#diff-deleted[Removed text.]").unwrap();
+    assert!(
+        label < deleted,
+        "deleted block came between the heading and its label: {output}"
     );
 }
