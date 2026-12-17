@@ -7,12 +7,9 @@ const PREAMBLE: &str = r##"#let diff-added(body) = {
   underline(body)
 }
 #let diff-deleted(body) = {
+  show math.equation: set math.equation(numbering: none)
   set text(fill: rgb("#cc0000"))
   strike(body)
-}
-#let diff-deleted-equation(body) = {
-  show math.equation: set math.equation(numbering: none)
-  diff-deleted(body)
 }
 "##;
 
@@ -142,17 +139,6 @@ fn render_added_or_deleted(block: &Block, tag: DiffTag, out: &mut String) {
                 func,
                 escape_content(term, escape_refs),
                 escape_content(description, escape_refs)
-            )
-            .unwrap();
-        }
-        // A deleted equation must not take a number, or every later number
-        // shifts by one. The wrapper is defined in the preamble, where the
-        // document cannot have shadowed `math` yet.
-        Block::Equation { content, .. } if tag == DiffTag::Deleted => {
-            write!(
-                out,
-                "#diff-deleted-equation[{}]",
-                escape_content(content, escape_refs)
             )
             .unwrap();
         }
