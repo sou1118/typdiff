@@ -10,6 +10,10 @@ const PREAMBLE: &str = r##"#let diff-added(body) = {
   set text(fill: rgb("#cc0000"))
   strike(body)
 }
+#let diff-deleted-equation(body) = {
+  show math.equation: set math.equation(numbering: none)
+  diff-deleted(body)
+}
 "##;
 
 /// Render a list of diff results into a compilable Typst source string.
@@ -142,12 +146,12 @@ fn render_added_or_deleted(block: &Block, tag: DiffTag, out: &mut String) {
             .unwrap();
         }
         // A deleted equation must not take a number, or every later number
-        // shifts by one. The set rule is scoped to the wrapper.
+        // shifts by one. The wrapper is defined in the preamble, where the
+        // document cannot have shadowed `math` yet.
         Block::Equation { content, .. } if tag == DiffTag::Deleted => {
             write!(
                 out,
-                "#{}[#set math.equation(numbering: none)\n{}]",
-                func,
+                "#diff-deleted-equation[{}]",
                 escape_content(content, escape_refs)
             )
             .unwrap();

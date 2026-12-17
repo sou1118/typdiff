@@ -217,5 +217,30 @@ fn test_deleted_equation_takes_no_number() {
     let output = run_diff(old, new);
 
     // Numbered, the deleted equation would push `@eq-z` from (1) to (2).
-    assert!(output.contains("#diff-deleted[#set math.equation(numbering: none)\n$ y $]"));
+    assert!(output.contains("#diff-deleted-equation[$ y $]"));
+}
+
+#[test]
+fn test_deleted_equation_survives_shadowed_math() {
+    let old = "#let math = \"mathematics\"\n\n$ x $\n\n$ y $\n";
+    let new = "#let math = \"mathematics\"\n\n$ y $\n";
+    let output = run_diff(old, new);
+
+    // After `#let math`, any generated `math.equation` would read the string.
+    let shadow = output.find("#let math = \"mathematics\"").unwrap();
+    assert!(output[..shadow].contains("#let diff-deleted-equation(body)"));
+    assert!(!output[shadow..].contains("math.equation"));
+    assert!(output[shadow..].contains("#diff-deleted-equation[$ x $]"));
+}
+
+#[test]
+fn test_deleted_equation_takes_no_number_from_show_rule() {
+    let rule = "#show math.equation: set math.equation(numbering: \"(1)\")";
+    let old = format!("{rule}\n\n$ y $\n\n$ z $ <eq-z>\n\nSee @eq-z.\n");
+    let new = format!("{rule}\n\n$ z $ <eq-z>\n\nSee @eq-z.\n");
+    let output = run_diff(&old, &new);
+
+    // Only a show-set rule overrides the document's own; a plain set does not.
+    assert!(output.contains("show math.equation: set math.equation(numbering: none)"));
+    assert!(output.contains("#diff-deleted-equation[$ y $]"));
 }
