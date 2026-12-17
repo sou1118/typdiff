@@ -246,3 +246,44 @@ fn test_indented_line_comment_does_not_split_paragraph() {
     // A whitespace-only line would be treated as a paragraph break by Typst.
     assert!(!output.contains("\n  \n"));
 }
+
+/// The rule that keeps deleted equations out of the numbering. It must be a
+/// show-set rule: a plain set rule loses to a show-set rule in the document.
+const UNNUMBERED: &str = "#let diff-deleted(body) = {
+  show math.equation: set math.equation(numbering: none)
+";
+
+#[test]
+fn test_deleted_equation_takes_no_number() {
+    let rule = "#show math.equation: set math.equation(numbering: \"(1)\")";
+    let old = format!("{rule}\n\n$ y $\n\n$ z $ <eq-z>\n\nSee @eq-z.\n");
+    let new = format!("{rule}\n\n$ z $ <eq-z>\n\nSee @eq-z.\n");
+    let output = run_diff(&old, &new);
+
+    // Numbered, the deleted equation would push `@eq-z` from (1) to (2).
+    assert!(output.contains(UNNUMBERED));
+    assert!(output.contains("#diff-deleted[$ y $]"));
+}
+
+#[test]
+fn test_deleted_equation_in_list_item_takes_no_number() {
+    let old = "- item one\n  $ y $\n- item two\n";
+    let new = "- item two\n";
+    let output = run_diff(old, new);
+
+    assert!(output.contains(UNNUMBERED));
+    let item = output.find("- #diff-deleted[item one").unwrap();
+    assert!(output[item..].contains("$ y $"));
+}
+
+#[test]
+fn test_deleted_equation_survives_shadowed_math() {
+    let old = "#let math = \"mathematics\"\n\n$ x $\n\n$ y $\n";
+    let new = "#let math = \"mathematics\"\n\n$ y $\n";
+    let output = run_diff(old, new);
+
+    // After `#let math`, any generated `math.equation` would read the string.
+    let shadow = output.find("#let math = \"mathematics\"").unwrap();
+    assert!(output[..shadow].contains(UNNUMBERED));
+    assert!(!output[shadow..].contains("math.equation"));
+}
