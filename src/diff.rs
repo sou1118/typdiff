@@ -54,7 +54,28 @@ pub fn diff(old_blocks: &[Block], new_blocks: &[Block]) -> Vec<DiffResult> {
         }
     }
 
-    results
+    keep_labels_attached(results)
+}
+
+/// Move deleted blocks after any standalone label that follows them. A label
+/// attaches to the block before it, which must be a block of the new document.
+fn keep_labels_attached(results: Vec<DiffResult>) -> Vec<DiffResult> {
+    let mut out = Vec::with_capacity(results.len());
+    let mut deleted = Vec::new();
+    for result in results {
+        match &result {
+            DiffResult::Deleted(_) => deleted.push(result),
+            DiffResult::Added(b) | DiffResult::Unchanged(b) if is_label_only(b) => {
+                out.push(result);
+            }
+            _ => {
+                out.append(&mut deleted);
+                out.push(result);
+            }
+        }
+    }
+    out.append(&mut deleted);
+    out
 }
 
 /// Compute character-level similarity ratio between two strings (0.0–1.0).
@@ -108,16 +129,25 @@ fn process_replace(old_range: &[Block], new_range: &[Block], results: &mut Vec<D
     }
 
     // 3. Emit results in document order.
-    // First: unmatched old blocks as Deleted.
-    for (oi, old_b) in old_range.iter().enumerate() {
-        if matched_old[oi].is_none() {
-            results.push(DiffResult::Deleted(old_b.clone()));
-        }
-    }
+    // An unmatched old block goes out as Deleted just before the first new
+    // block that follows it: the next one matched to a later old block, or an
+    // added block in between.
+    let deleted_between = |from: usize, to: usize| {
+        (from..to)
+            .filter(|&oi| matched_old[oi].is_none())
+            .map(|oi| DiffResult::Deleted(old_range[oi].clone()))
+    };
+    let mut next_old = 0;
+    let mut upcoming = matched_new.iter().copied().flatten().peekable();
 
-    // Then: new blocks in order — Modified if matched, Added if unmatched.
+    // New blocks in order — Modified if matched, Added if unmatched.
     for (ni, new_b) in new_range.iter().enumerate() {
+        let next_match = upcoming.peek().copied().unwrap_or(old_range.len());
+        results.extend(deleted_between(next_old, next_match));
+        next_old = next_old.max(next_match);
+
         if let Some(oi) = matched_new[ni] {
+            upcoming.next();
             let old_b = &old_range[oi];
             let old_text = old_b.diff_text().unwrap();
             let new_text = new_b.diff_text().unwrap();
@@ -130,6 +160,12 @@ fn process_replace(old_range: &[Block], new_range: &[Block], results: &mut Vec<D
             results.push(DiffResult::Added(new_b.clone()));
         }
     }
+    results.extend(deleted_between(next_old, old_range.len()));
+}
+
+/// True for a paragraph that holds only a Typst label `<...>`.
+fn is_label_only(block: &Block) -> bool {
+    matches!(block, Block::Paragraph { source_text } if TypstLabel::is_only(source_text))
 }
 
 /// Tokenize text for diffing: ASCII alphanumeric runs form word tokens,
