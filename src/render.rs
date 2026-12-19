@@ -28,11 +28,9 @@ pub fn render(results: &[DiffResult]) -> String {
             // A label after the wrapper would label the styled wrapper, which
             // cannot be referenced. Keep it inside, next to the equation.
             DiffResult::Added(Block::Equation { content, .. })
-                if results
-                    .peek()
-                    .is_some_and(|next| next_label(next).is_some()) =>
+                if let Some(label) = results.peek().copied().and_then(next_label) =>
             {
-                let label = results.next().and_then(next_label).unwrap();
+                results.next();
                 write!(
                     out,
                     "#diff-added[{} {label}]",
