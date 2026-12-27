@@ -7,6 +7,7 @@ const PREAMBLE: &str = r##"#let diff-added(body) = {
   underline(body)
 }
 #let diff-deleted(body) = {
+  show math.equation: set math.equation(numbering: none)
   set text(fill: rgb("#cc0000"))
   strike(body)
 }
