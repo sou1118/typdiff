@@ -1,6 +1,6 @@
 use typdiff::diff::diff;
 use typdiff::parse::parse;
-use typdiff::render::render;
+use typdiff::render::{render, render_body};
 
 /// True when the rendered output is syntactically valid Typst.
 fn parses(rendered: &str) -> bool {
@@ -77,6 +77,20 @@ fn test_list_items() {
     assert!(output.contains("Apple"));
     // Banana should be marked as deleted or modified, Cherry as added.
     assert!(output.contains("diff-deleted") || output.contains("diff-added"));
+}
+
+#[test]
+fn test_added_term_item() {
+    let output = run_diff("", "/ term: note: details\n");
+    assert!(parses(&output), "{output}");
+    assert!(output.contains("/ #diff-added[term]: #diff-added[note: details]"));
+}
+
+#[test]
+fn test_deleted_term_item() {
+    let output = run_diff("/ term: see @source\n", "");
+    assert!(parses(&output), "{output}");
+    assert!(output.contains(r"/ #diff-deleted[term]: #diff-deleted[see \@source]"));
 }
 
 #[test]
@@ -219,6 +233,36 @@ after the field log was reconciled.
 }
 
 #[test]
+fn test_existing_escaped_bracket_is_not_double_escaped() {
+    // `\]` is already literal. Escaping the backslash would hand the `]`
+    // back to Typst and close the `#diff-added[...]` block early.
+    let output = run_diff("Foo bar here.\n", "Foo \\] bar here.\n");
+    assert!(output.contains("#diff-added[\\] ]"), "{output}");
+    assert!(!output.contains("\\\\]"), "{output}");
+}
+
+#[test]
+fn test_existing_escaped_at_is_not_double_escaped_on_deleted_side() {
+    // The deleted side escapes `@`, so an existing `\@` must not become `\\@`,
+    // which would turn it back into a reference.
+    let output = run_diff("A \\@b c d.\n", "A x c d.\n");
+    assert!(output.contains("#diff-deleted[\\@b]"), "{output}");
+    assert!(!output.contains("\\\\@"), "{output}");
+}
+
+#[test]
+fn test_render_body_omits_preamble() {
+    let old_blocks = parse("Old text.\n");
+    let new_blocks = parse("New text.\n");
+    let output = render_body(&diff(&old_blocks, &new_blocks));
+
+    // The caller imports its own definitions, which a preamble would shadow.
+    assert!(!output.contains("#let diff-added"));
+    assert!(!output.contains("#let diff-deleted"));
+    assert!(output.contains("#diff-added[New]"));
+}
+
+#[test]
 fn test_indented_line_comment_does_not_split_paragraph() {
     let old = "First sentence.\n  // indented comment\nSecond sentence.\n";
     let new = "First sentence.\n  // indented comment\nSecond sentence changed.\n";
@@ -227,4 +271,57 @@ fn test_indented_line_comment_does_not_split_paragraph() {
     assert!(output.contains("First sentence.\nSecond sentence"));
     // A whitespace-only line would be treated as a paragraph break by Typst.
     assert!(!output.contains("\n  \n"));
+}
+
+/// The rule that keeps deleted equations out of the numbering. It must be a
+/// show-set rule: a plain set rule loses to a show-set rule in the document.
+const UNNUMBERED: &str = "#let diff-deleted(body) = {
+  show math.equation: set math.equation(numbering: none)
+";
+
+#[test]
+fn test_deleted_equation_takes_no_number() {
+    let rule = "#show math.equation: set math.equation(numbering: \"(1)\")";
+    let old = format!("{rule}\n\n$ y $\n\n$ z $ <eq-z>\n\nSee @eq-z.\n");
+    let new = format!("{rule}\n\n$ z $ <eq-z>\n\nSee @eq-z.\n");
+    let output = run_diff(&old, &new);
+
+    // Numbered, the deleted equation would push `@eq-z` from (1) to (2).
+    assert!(output.contains(UNNUMBERED));
+    assert!(output.contains("#diff-deleted[$ y $]"));
+}
+
+#[test]
+fn test_deleted_equation_in_list_item_takes_no_number() {
+    let old = "- item one\n  $ y $\n- item two\n";
+    let new = "- item two\n";
+    let output = run_diff(old, new);
+
+    assert!(output.contains(UNNUMBERED));
+    let item = output.find("- #diff-deleted[item one").unwrap();
+    assert!(output[item..].contains("$ y $"));
+}
+
+#[test]
+fn test_deleted_equation_survives_shadowed_math() {
+    let old = "#let math = \"mathematics\"\n\n$ x $\n\n$ y $\n";
+    let new = "#let math = \"mathematics\"\n\n$ y $\n";
+    let output = run_diff(old, new);
+
+    // After `#let math`, any generated `math.equation` would read the string.
+    let shadow = output.find("#let math = \"mathematics\"").unwrap();
+    assert!(output[..shadow].contains(UNNUMBERED));
+    assert!(!output[shadow..].contains("math.equation"));
+}
+
+#[test]
+fn test_label_after_changed_equation_stays_on_equation() {
+    let old = "#set math.equation(numbering: \"(1)\")\n\n$ x = 1 $ <eq-main>\n\nSee @eq-main.\n";
+    let new = "#set math.equation(numbering: \"(1)\")\n\n$ x = 2 $ <eq-main>\n\nSee @eq-main.\n";
+    let output = run_diff(old, new);
+
+    // Outside the wrapper the label would attach to the styled wrapper, and
+    // `@eq-main` would fail with "cannot reference styled".
+    assert!(output.contains("#diff-added[$ x = 2 $ <eq-main>]"));
+    assert!(!output.contains("\n<eq-main>\n"));
 }

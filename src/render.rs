@@ -7,6 +7,7 @@ const PREAMBLE: &str = r##"#let diff-added(body) = {
   underline(body)
 }
 #let diff-deleted(body) = {
+  show math.equation: set math.equation(numbering: none)
   set text(fill: rgb("#cc0000"))
   strike(body)
 }
@@ -17,23 +18,51 @@ pub fn render(results: &[DiffResult]) -> String {
     let mut out = String::new();
     out.push_str(PREAMBLE);
     out.push('\n');
+    write_body(results, &mut out);
+    out
+}
 
-    for result in results {
+/// Render diff results without the preamble that defines `diff-added` and
+/// `diff-deleted`. The caller must make those functions available.
+pub fn render_body(results: &[DiffResult]) -> String {
+    let mut out = String::new();
+    write_body(results, &mut out);
+    out
+}
+
+/// Append the rendered diff results to `out`.
+fn write_body(results: &[DiffResult], out: &mut String) {
+    let mut results = results.iter().peekable();
+    while let Some(result) = results.next() {
         match result {
             DiffResult::Unchanged(block) => {
-                render_block(block, &mut out);
+                render_block(block, out);
+                out.push('\n');
+            }
+            // A label after the wrapper would label the styled wrapper, which
+            // cannot be referenced. Keep it inside, next to the equation.
+            DiffResult::Added(Block::Equation { content, .. })
+                if let Some(label) = results.peek().copied().and_then(next_label) =>
+            {
+                results.next();
+                write!(
+                    out,
+                    "#diff-added[{} {label}]",
+                    escape_content(content, false)
+                )
+                .unwrap();
                 out.push('\n');
             }
             DiffResult::Added(block) => {
-                render_added_or_deleted(block, DiffTag::Added, &mut out);
+                render_added_or_deleted(block, DiffTag::Added, out);
                 out.push('\n');
             }
             DiffResult::Deleted(block) => {
-                render_added_or_deleted(block, DiffTag::Deleted, &mut out);
+                render_added_or_deleted(block, DiffTag::Deleted, out);
                 out.push('\n');
             }
             DiffResult::Modified { kind, spans } => {
-                render_modified(kind, spans, &mut out);
+                render_modified(kind, spans, out);
                 out.push('\n');
             }
         }
@@ -42,8 +71,6 @@ pub fn render(results: &[DiffResult]) -> String {
         // unconditionally here instead.
         out.push('\n');
     }
-
-    out
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -95,6 +122,19 @@ fn is_label_only(text: &str) -> bool {
     TypstLabel::is_only(text)
 }
 
+/// Returns the label if this result is a label that will be output bare.
+fn next_label(result: &DiffResult) -> Option<&str> {
+    match result {
+        DiffResult::Unchanged(Block::Paragraph { source_text })
+        | DiffResult::Added(Block::Paragraph { source_text })
+            if is_label_only(source_text) =>
+        {
+            Some(source_text.trim())
+        }
+        _ => None,
+    }
+}
+
 /// Render a block wrapped in #diff-added[...] or #diff-deleted[...].
 fn render_added_or_deleted(block: &Block, tag: DiffTag, out: &mut String) {
     let escape_refs = tag == DiffTag::Deleted;
@@ -131,11 +171,10 @@ fn render_added_or_deleted(block: &Block, tag: DiffTag, out: &mut String) {
             write!(out, "#{}[{}]", func, escape_content(body_text, escape_refs)).unwrap();
         }
         Block::TermItem { term, description } => {
-            out.push_str("/ ");
+            // Typst needs the separator outside both content blocks.
             write!(
                 out,
-                "#{}[{}: {}]",
-                func,
+                "/ #{func}[{}]: #{func}[{}]",
                 escape_content(term, escape_refs),
                 escape_content(description, escape_refs)
             )
@@ -239,6 +278,8 @@ fn write_enum_prefix(number: Option<usize>, out: &mut String) {
 ///
 /// - Tracks bracket depth so that balanced `[...]` pairs are left untouched.
 /// - Unbalanced `]` is escaped as `\]`.
+/// - Backslash escapes already in the source are passed through as-is, so an
+///   escaped character is not escaped a second time.
 /// - If the content ends with an odd number of backslashes, a trailing space is
 ///   appended to prevent the closing `]` from being interpreted as `\]`.
 /// - When `escape_refs` is true, `@` is escaped as `\@` and `<` is escaped
@@ -249,8 +290,17 @@ fn write_enum_prefix(number: Option<usize>, out: &mut String) {
 fn escape_content(s: &str, escape_refs: bool) -> String {
     let mut result = String::with_capacity(s.len());
     let mut depth: i32 = 0;
-    for (i, ch) in s.char_indices() {
+    let mut chars = s.char_indices();
+    while let Some((i, ch)) = chars.next() {
         match ch {
+            // An escape sequence is already literal; copy it through whole so
+            // the escaped character is not treated as markup below.
+            '\\' => {
+                result.push('\\');
+                if let Some((_, escaped)) = chars.next() {
+                    result.push(escaped);
+                }
+            }
             '[' => {
                 depth += 1;
                 result.push(ch);
@@ -315,6 +365,14 @@ mod tests {
     #[test]
     fn test_escape_content_unbalanced_bracket() {
         assert_eq!(escape_content("a ] b", false), "a \\] b");
+    }
+
+    #[test]
+    fn test_escape_content_preserves_existing_escapes() {
+        // `\]` is already literal; escaping the backslash would hand the `]`
+        // back to Typst and close the caller's content block early.
+        assert_eq!(escape_content("a \\] b", false), "a \\] b");
+        assert_eq!(escape_content("\\[x", false), "\\[x");
     }
 
     #[test]
