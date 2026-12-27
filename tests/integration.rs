@@ -276,17 +276,47 @@ fn test_added_label_stays_attached_before_deleted_block() {
 }
 
 #[test]
-fn test_added_label_call_stays_attached_before_deleted_block() {
-    for call in ["#label(\"intro\")", "#std.label(\"intro\")"] {
+fn test_added_label_code_stays_attached_before_deleted_block() {
+    for code in [
+        "#label(\"intro\")",
+        "#std.label(\"intro\")",
+        "#(label(\"intro\"))",
+        "#intro-label",
+        "#my-label(\"intro\")",
+        "#if true { <intro> }",
+    ] {
         let old = "= Introduction\n\nRemoved text.\n";
-        let new = format!("= Introduction revised\n{call}\n\nSee @intro.\n");
+        let new = format!("= Introduction revised\n{code}\n\nSee @intro.\n");
         let output = run_diff(old, &new);
 
-        let label = output.find(call).unwrap();
+        let label = output.find(code).unwrap();
         let deleted = output.find("#diff-deleted[Removed text.]").unwrap();
         assert!(
             label < deleted,
             "deleted block came between the heading and its label: {output}"
+        );
+    }
+}
+
+#[test]
+fn test_deleted_block_stays_before_code_that_is_not_a_label() {
+    for code in [
+        // The deleted text calls the earlier `f`, so it must not go below this.
+        "#let f(x, y) = [#x#y]",
+        "#set text(size: 30pt)",
+        "#show: it => it",
+        "#context my-label",
+        "#figure[x]",
+    ] {
+        let old = format!("Kept text.\n\nRemoved #f(1).\n\n{code}\n");
+        let new = format!("Kept text.\n\n{code}\n");
+        let output = run_diff(&old, &new);
+
+        let deleted = output.find("#diff-deleted[Removed #f(1).]").unwrap();
+        let code = output.rfind(code).unwrap();
+        assert!(
+            deleted < code,
+            "deleted block moved below code that is not a label: {output}"
         );
     }
 }

@@ -2,8 +2,6 @@ pub mod diff;
 pub mod parse;
 pub mod render;
 
-use typst_syntax::ast::{Expr, Markup};
-
 pub(crate) struct TypstLabel;
 
 impl TypstLabel {
@@ -20,26 +18,6 @@ impl TypstLabel {
     pub(crate) fn is_only(text: &str) -> bool {
         let trimmed = text.trim();
         Self::end(trimmed).is_some_and(|end| end == trimmed.len())
-    }
-
-    /// True when the text is a single call to `label` or `std.label`.
-    pub(crate) fn is_call(text: &str) -> bool {
-        let root = typst_syntax::parse(text);
-        let Some(markup) = root.cast::<Markup>() else {
-            return false;
-        };
-        let mut exprs = markup.exprs();
-        let (Some(Expr::FuncCall(call)), None) = (exprs.next(), exprs.next()) else {
-            return false;
-        };
-        match call.callee() {
-            Expr::Ident(name) => name.as_str() == "label",
-            Expr::FieldAccess(access) => {
-                access.field().as_str() == "label"
-                    && matches!(access.target(), Expr::Ident(module) if module.as_str() == "std")
-            }
-            _ => false,
-        }
     }
 }
 

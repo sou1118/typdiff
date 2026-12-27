@@ -1,4 +1,5 @@
 use similar::{Algorithm, ChangeTag, DiffOp, TextDiff};
+use typst_syntax::ast::{Expr, Markup};
 
 use crate::{Block, DiffResult, DiffSpan, SpanTag, TypstLabel};
 
@@ -57,7 +58,7 @@ pub fn diff(old_blocks: &[Block], new_blocks: &[Block]) -> Vec<DiffResult> {
     keep_labels_attached(results)
 }
 
-/// Move deleted blocks after any standalone label that follows them. A label
+/// Move deleted blocks after any possible label that follows them. A label
 /// attaches to the block before it, which must be a block of the new document.
 fn keep_labels_attached(results: Vec<DiffResult>) -> Vec<DiffResult> {
     let mut out = Vec::with_capacity(results.len());
@@ -65,7 +66,7 @@ fn keep_labels_attached(results: Vec<DiffResult>) -> Vec<DiffResult> {
     for result in results {
         match &result {
             DiffResult::Deleted(_) => deleted.push(result),
-            DiffResult::Added(b) | DiffResult::Unchanged(b) if is_label_only(b) => {
+            DiffResult::Added(b) | DiffResult::Unchanged(b) if may_be_label(b) => {
                 out.push(result);
             }
             _ => {
@@ -163,12 +164,45 @@ fn process_replace(old_range: &[Block], new_range: &[Block], results: &mut Vec<D
     results.extend(deleted_between(next_old, old_range.len()));
 }
 
-/// True for a block that holds only a label: `<...>` or `#label(...)`.
-fn is_label_only(block: &Block) -> bool {
+/// Common block-level functions that never return a label. A function missing
+/// from this list only affects the order: deleted blocks go after the call.
+const NON_LABEL_FUNCTIONS: &[&str] = &[
+    "align",
+    "block",
+    "figure",
+    "grid",
+    "image",
+    "pagebreak",
+    "table",
+    "v",
+];
+
+/// True for a label literal and for code that may have a label as its value.
+fn may_be_label(block: &Block) -> bool {
     match block {
         Block::Paragraph { source_text } => TypstLabel::is_only(source_text),
-        Block::FuncCall { content } => TypstLabel::is_call(content),
+        Block::FuncCall { content } => typst_syntax::parse(content)
+            .cast::<Markup>()
+            .is_some_and(|markup| markup.exprs().any(may_give_label)),
         _ => false,
+    }
+}
+
+/// True unless `expr` is known not to have a label as its value. The value of
+/// a variable or a user function is unknown here.
+fn may_give_label(expr: Expr) -> bool {
+    match expr {
+        Expr::LetBinding(_)
+        | Expr::SetRule(_)
+        | Expr::ShowRule(_)
+        | Expr::ModuleImport(_)
+        | Expr::ModuleInclude(_)
+        | Expr::Contextual(_) => false,
+        Expr::FuncCall(call) => !matches!(
+            call.callee(),
+            Expr::Ident(name) if NON_LABEL_FUNCTIONS.contains(&name.as_str())
+        ),
+        _ => true,
     }
 }
 
