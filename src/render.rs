@@ -18,12 +18,25 @@ pub fn render(results: &[DiffResult]) -> String {
     let mut out = String::new();
     out.push_str(PREAMBLE);
     out.push('\n');
+    write_body(results, &mut out);
+    out
+}
 
+/// Render diff results without the preamble that defines `diff-added` and
+/// `diff-deleted`. The caller must make those functions available.
+pub fn render_body(results: &[DiffResult]) -> String {
+    let mut out = String::new();
+    write_body(results, &mut out);
+    out
+}
+
+/// Append the rendered diff results to `out`.
+fn write_body(results: &[DiffResult], out: &mut String) {
     let mut results = results.iter().peekable();
     while let Some(result) = results.next() {
         match result {
             DiffResult::Unchanged(block) => {
-                render_block(block, &mut out);
+                render_block(block, out);
                 out.push('\n');
             }
             // A label after the wrapper would label the styled wrapper, which
@@ -41,15 +54,15 @@ pub fn render(results: &[DiffResult]) -> String {
                 out.push('\n');
             }
             DiffResult::Added(block) => {
-                render_added_or_deleted(block, DiffTag::Added, &mut out);
+                render_added_or_deleted(block, DiffTag::Added, out);
                 out.push('\n');
             }
             DiffResult::Deleted(block) => {
-                render_added_or_deleted(block, DiffTag::Deleted, &mut out);
+                render_added_or_deleted(block, DiffTag::Deleted, out);
                 out.push('\n');
             }
             DiffResult::Modified { kind, spans } => {
-                render_modified(kind, spans, &mut out);
+                render_modified(kind, spans, out);
                 out.push('\n');
             }
         }
@@ -58,8 +71,6 @@ pub fn render(results: &[DiffResult]) -> String {
         // unconditionally here instead.
         out.push('\n');
     }
-
-    out
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
