@@ -237,17 +237,6 @@ fn test_existing_escaped_at_is_not_double_escaped_on_deleted_side() {
 }
 
 #[test]
-fn test_indented_line_comment_does_not_split_paragraph() {
-    let old = "First sentence.\n  // indented comment\nSecond sentence.\n";
-    let new = "First sentence.\n  // indented comment\nSecond sentence changed.\n";
-    let output = run_diff(old, new);
-
-    assert!(output.contains("First sentence.\nSecond sentence"));
-    // A whitespace-only line would be treated as a paragraph break by Typst.
-    assert!(!output.contains("\n  \n"));
-}
-
-#[test]
 fn test_render_body_omits_preamble() {
     let old_blocks = parse("Old text.\n");
     let new_blocks = parse("New text.\n");
@@ -257,6 +246,17 @@ fn test_render_body_omits_preamble() {
     assert!(!output.contains("#let diff-added"));
     assert!(!output.contains("#let diff-deleted"));
     assert!(output.contains("#diff-added[New]"));
+}
+
+#[test]
+fn test_indented_line_comment_does_not_split_paragraph() {
+    let old = "First sentence.\n  // indented comment\nSecond sentence.\n";
+    let new = "First sentence.\n  // indented comment\nSecond sentence changed.\n";
+    let output = run_diff(old, new);
+
+    assert!(output.contains("First sentence.\nSecond sentence"));
+    // A whitespace-only line would be treated as a paragraph break by Typst.
+    assert!(!output.contains("\n  \n"));
 }
 
 #[test]
