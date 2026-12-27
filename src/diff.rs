@@ -1,5 +1,5 @@
 use similar::{Algorithm, ChangeTag, DiffOp, TextDiff};
-use typst_syntax::ast::{Expr, Markup};
+use typst_syntax::ast::{Arg, BinOp, Expr, Markup};
 
 use crate::{Block, DiffResult, DiffSpan, SpanTag, TypstLabel};
 
@@ -132,7 +132,8 @@ fn process_replace(old_range: &[Block], new_range: &[Block], results: &mut Vec<D
     // 3. Emit results in document order.
     // An unmatched old block goes out as Deleted just before the first new
     // block that follows it: the next one matched to a later old block, or an
-    // added block in between.
+    // added block in between. Before new code that affects later blocks, all
+    // remaining ones go out, because that code was not written for them.
     let deleted_between = |from: usize, to: usize| {
         (from..to)
             .filter(|&oi| matched_old[oi].is_none())
@@ -143,7 +144,10 @@ fn process_replace(old_range: &[Block], new_range: &[Block], results: &mut Vec<D
 
     // New blocks in order — Modified if matched, Added if unmatched.
     for (ni, new_b) in new_range.iter().enumerate() {
-        let next_match = upcoming.peek().copied().unwrap_or(old_range.len());
+        let next_match = match upcoming.peek() {
+            Some(&oi) if next_old == old_range.len() || !affects_later_blocks(new_b) => oi,
+            _ => old_range.len(),
+        };
         results.extend(deleted_between(next_old, next_match));
         next_old = next_old.max(next_match);
 
@@ -198,11 +202,54 @@ fn may_give_label(expr: Expr) -> bool {
         | Expr::ModuleImport(_)
         | Expr::ModuleInclude(_)
         | Expr::Contextual(_) => false,
-        Expr::FuncCall(call) => !matches!(
-            call.callee(),
-            Expr::Ident(name) if NON_LABEL_FUNCTIONS.contains(&name.as_str())
-        ),
+        _ if is_assignment(expr) => false,
+        Expr::FuncCall(call) => {
+            // A call such as `#note[...]` shows its content.
+            let has_content = matches!(
+                call.args().items().last(),
+                Some(Arg::Pos(Expr::ContentBlock(_)))
+            );
+            !has_content
+                && !matches!(
+                    call.callee(),
+                    Expr::Ident(name) if NON_LABEL_FUNCTIONS.contains(&name.as_str())
+                )
+        }
         _ => true,
+    }
+}
+
+/// True if `block` is code that can change how the blocks after it compile: it
+/// binds a name, adds a rule, or assigns to a variable.
+fn affects_later_blocks(block: &Block) -> bool {
+    let Block::FuncCall { content } = block else {
+        return false;
+    };
+    typst_syntax::parse(content)
+        .cast::<Markup>()
+        .is_some_and(|markup| {
+            markup.exprs().any(|expr| match expr {
+                Expr::LetBinding(_)
+                | Expr::ModuleImport(_)
+                | Expr::SetRule(_)
+                | Expr::ShowRule(_) => true,
+                _ => is_assignment(expr),
+            })
+        })
+}
+
+/// True for an assignment, also inside parentheses or a code block.
+fn is_assignment(expr: Expr) -> bool {
+    use BinOp::*;
+    match expr {
+        Expr::DestructAssignment(_) => true,
+        Expr::Binary(binary) => matches!(
+            binary.op(),
+            Assign | AddAssign | SubAssign | MulAssign | DivAssign
+        ),
+        Expr::Parenthesized(inner) => is_assignment(inner.expr()),
+        Expr::CodeBlock(block) => block.body().exprs().any(is_assignment),
+        _ => false,
     }
 }
 
