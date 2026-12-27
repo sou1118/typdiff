@@ -163,9 +163,13 @@ fn process_replace(old_range: &[Block], new_range: &[Block], results: &mut Vec<D
     results.extend(deleted_between(next_old, old_range.len()));
 }
 
-/// True for a paragraph that holds only a Typst label `<...>`.
+/// True for a block that holds only a label: `<...>` or `#label(...)`.
 fn is_label_only(block: &Block) -> bool {
-    matches!(block, Block::Paragraph { source_text } if TypstLabel::is_only(source_text))
+    match block {
+        Block::Paragraph { source_text } => TypstLabel::is_only(source_text),
+        Block::FuncCall { content } => TypstLabel::is_call(content),
+        _ => false,
+    }
 }
 
 /// Tokenize text for diffing: ASCII alphanumeric runs form word tokens,

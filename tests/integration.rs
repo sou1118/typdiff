@@ -276,6 +276,22 @@ fn test_added_label_stays_attached_before_deleted_block() {
 }
 
 #[test]
+fn test_added_label_call_stays_attached_before_deleted_block() {
+    for call in ["#label(\"intro\")", "#std.label(\"intro\")"] {
+        let old = "= Introduction\n\nRemoved text.\n";
+        let new = format!("= Introduction revised\n{call}\n\nSee @intro.\n");
+        let output = run_diff(old, &new);
+
+        let label = output.find(call).unwrap();
+        let deleted = output.find("#diff-deleted[Removed text.]").unwrap();
+        assert!(
+            label < deleted,
+            "deleted block came between the heading and its label: {output}"
+        );
+    }
+}
+
+#[test]
 fn test_label_moved_to_heading_stays_attached_before_deleted_blocks() {
     let old = "= Introduction\n\nRemoved text.\n\n$ x $ <a>\n\nSee @a.\n";
     let new = "= Introduction revised\n<a>\n\nSee @a.\n";
