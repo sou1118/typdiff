@@ -158,6 +158,14 @@ fn render_added_or_deleted(block: &Block, tag: DiffTag, out: &mut String) {
             )
             .unwrap();
         }
+        Block::Heading { depth, body_text } if tag == DiffTag::Deleted => {
+            write!(
+                out,
+                "#([= []].func())(depth: {depth}, numbering: none)[#{func}[{}]]",
+                escape_content(body_text, true)
+            )
+            .unwrap();
+        }
         Block::Heading { depth, body_text } => {
             write_heading_prefix(*depth, out);
             write!(out, "#{}[{}]", func, escape_content(body_text, escape_refs)).unwrap();
