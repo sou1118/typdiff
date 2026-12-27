@@ -80,6 +80,20 @@ fn test_list_items() {
 }
 
 #[test]
+fn test_added_term_item() {
+    let output = run_diff("", "/ term: note: details\n");
+    assert!(parses(&output), "{output}");
+    assert!(output.contains("/ #diff-added[term]: #diff-added[note: details]"));
+}
+
+#[test]
+fn test_deleted_term_item() {
+    let output = run_diff("/ term: see @source\n", "");
+    assert!(parses(&output), "{output}");
+    assert!(output.contains(r"/ #diff-deleted[term]: #diff-deleted[see \@source]"));
+}
+
+#[test]
 fn test_empty_to_content() {
     let old = "";
     let new = "= New Document\n\nContent here.\n";
