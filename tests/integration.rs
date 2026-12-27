@@ -2,6 +2,11 @@ use typdiff::diff::diff;
 use typdiff::parse::parse;
 use typdiff::render::render;
 
+/// True when the rendered output is syntactically valid Typst.
+fn parses(rendered: &str) -> bool {
+    !typst_syntax::parse(rendered).erroneous()
+}
+
 fn run_diff(old: &str, new: &str) -> String {
     let old_blocks: Vec<_> = parse(old)
         .into_iter()
@@ -124,6 +129,20 @@ fn test_inline_footnote_ref_to_funccall() {
 }
 
 #[test]
+fn test_inline_equation_is_deleted_whole() {
+    // Issue #25: the spaces inside the equation used to align with spaces in
+    // the new sentence, leaving `$t` and `"hour"$` in separate deletion blocks.
+    let old = "The half-life is $t = 12.4 \"hour\"$ for this isotope, which is short.\n";
+    let new = "The half-life for this isotope is quite short, as we discuss below.\n";
+    let output = run_diff(old, new);
+    assert!(
+        output.contains("#diff-deleted[is $t = 12.4 \"hour\"$ ]"),
+        "equation should be deleted as one unit: {output}"
+    );
+    assert!(parses(&output), "output must compile: {output}");
+}
+
+#[test]
 fn test_markup_reference_paragraph() {
     let old = std::fs::read_to_string("tests/fixtures/markup-ref-start-old.typ").unwrap();
     let new = std::fs::read_to_string("tests/fixtures/markup-ref-start-new.typ").unwrap();
@@ -200,6 +219,24 @@ after the field log was reconciled.
 }
 
 #[test]
+fn test_existing_escaped_bracket_is_not_double_escaped() {
+    // `\]` is already literal. Escaping the backslash would hand the `]`
+    // back to Typst and close the `#diff-added[...]` block early.
+    let output = run_diff("Foo bar here.\n", "Foo \\] bar here.\n");
+    assert!(output.contains("#diff-added[\\] ]"), "{output}");
+    assert!(!output.contains("\\\\]"), "{output}");
+}
+
+#[test]
+fn test_existing_escaped_at_is_not_double_escaped_on_deleted_side() {
+    // The deleted side escapes `@`, so an existing `\@` must not become `\\@`,
+    // which would turn it back into a reference.
+    let output = run_diff("A \\@b c d.\n", "A x c d.\n");
+    assert!(output.contains("#diff-deleted[\\@b]"), "{output}");
+    assert!(!output.contains("\\\\@"), "{output}");
+}
+
+#[test]
 fn test_indented_line_comment_does_not_split_paragraph() {
     let old = "First sentence.\n  // indented comment\nSecond sentence.\n";
     let new = "First sentence.\n  // indented comment\nSecond sentence changed.\n";
@@ -251,4 +288,16 @@ fn test_label_moved_to_heading_stays_attached_before_deleted_blocks() {
         label < text && text < equation,
         "deleted blocks came between the heading and its label: {output}"
     );
+}
+
+#[test]
+fn test_label_after_changed_equation_stays_on_equation() {
+    let old = "#set math.equation(numbering: \"(1)\")\n\n$ x = 1 $ <eq-main>\n\nSee @eq-main.\n";
+    let new = "#set math.equation(numbering: \"(1)\")\n\n$ x = 2 $ <eq-main>\n\nSee @eq-main.\n";
+    let output = run_diff(old, new);
+
+    // Outside the wrapper the label would attach to the styled wrapper, and
+    // `@eq-main` would fail with "cannot reference styled".
+    assert!(output.contains("#diff-added[$ x = 2 $ <eq-main>]"));
+    assert!(!output.contains("\n<eq-main>\n"));
 }
