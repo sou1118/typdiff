@@ -1,0 +1,59 @@
+name: Bug report
+description: Report an incorrect diff, a compilation error, or another bug in typdiff.
+labels: [bug]
+body:
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened?
+      description: Include the relevant part of the generated diff or the exact error message.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the commands you ran and any setup needed to reproduce the bug.
+      placeholder: |
+        typdiff old.typ new.typ -o diff.typ
+        typst compile diff.typ
+    validations:
+      required: true
+
+  - type: textarea
+    id: old-typ
+    attributes:
+      label: Original file (old.typ)
+      description: For diff issues, paste a minimal version of the original file. GitHub will format it as code.
+      render: text
+
+  - type: textarea
+    id: new-typ
+    attributes:
+      label: Updated file (new.typ)
+      description: Paste the matching updated file. GitHub will format it as code.
+      render: text
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the typdiff version or commit, your operating system, and the Typst version if relevant.
+      placeholder: typdiff 0.1.4, macOS, Typst 0.15.1
+
+  - type: input
+    id: coding-agent
+    attributes:
+      label: Coding agent usage
+      description: Did you use a coding agent to investigate or write this report? Enter "No" or "Yes" followed by each agent and its model name.
+      placeholder: Yes, Codex (GPT-5)
+    validations:
+      required: true
