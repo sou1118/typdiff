@@ -1,5 +1,4 @@
 use similar::{Algorithm, ChangeTag, DiffOp, TextDiff};
-use typst_syntax::ast::{Arg, BinOp, Expr, Markup};
 
 use crate::{Block, DiffResult, DiffSpan, SpanTag, TypstLabel};
 
@@ -49,34 +48,14 @@ pub fn diff(old_blocks: &[Block], new_blocks: &[Block]) -> Vec<DiffResult> {
                 process_replace(
                     &old_blocks[old_index..(old_index + old_len)],
                     &new_blocks[new_index..(new_index + new_len)],
+                    new_blocks.get(new_index + new_len),
                     &mut results,
                 );
             }
         }
     }
 
-    keep_labels_attached(results)
-}
-
-/// Move deleted blocks after any possible label that follows them. A label
-/// attaches to the block before it, which must be a block of the new document.
-fn keep_labels_attached(results: Vec<DiffResult>) -> Vec<DiffResult> {
-    let mut out = Vec::with_capacity(results.len());
-    let mut deleted = Vec::new();
-    for result in results {
-        match &result {
-            DiffResult::Deleted(_) => deleted.push(result),
-            DiffResult::Added(b) | DiffResult::Unchanged(b) if may_be_label(b) => {
-                out.push(result);
-            }
-            _ => {
-                out.append(&mut deleted);
-                out.push(result);
-            }
-        }
-    }
-    out.append(&mut deleted);
-    out
+    results
 }
 
 /// Compute character-level similarity ratio between two strings (0.0–1.0).
@@ -89,7 +68,14 @@ fn text_similarity(a: &str, b: &str) -> f32 {
 /// Instead of pairing blocks by position, we compute similarity scores for all
 /// compatible pairs and greedily match the most similar ones first. This produces
 /// better word-level diffs when blocks are inserted or removed within a Replace region.
-fn process_replace(old_range: &[Block], new_range: &[Block], results: &mut Vec<DiffResult>) {
+///
+/// `next_block` is the new block that follows the region, if there is one.
+fn process_replace(
+    old_range: &[Block],
+    new_range: &[Block],
+    next_block: Option<&Block>,
+    results: &mut Vec<DiffResult>,
+) {
     // 1. Build candidate pairs with similarity scores.
     let mut candidates: Vec<(usize, usize, f32)> = Vec::new();
     for (oi, old_b) in old_range.iter().enumerate() {
@@ -129,11 +115,19 @@ fn process_replace(old_range: &[Block], new_range: &[Block], results: &mut Vec<D
         }
     }
 
-    // 3. Emit results in document order.
-    // An unmatched old block goes out as Deleted just before the first new
-    // block that follows it: the next one matched to a later old block, or an
-    // added block in between. Before new code that affects later blocks, all
-    // remaining ones go out, because that code was not written for them.
+    // 3. Emit results. An unmatched old block goes out as Deleted just before
+    // the first new block that follows it: the next one matched to a later old
+    // block, or an added block in between.
+    //
+    // If there is code or a label in the region or just after it, all Deleted
+    // blocks go first instead. A deleted block must not move below code that can
+    // change what it evaluates to, or come between a block and its label.
+    let matched_old_blocks = matched_new.iter().flatten().map(|&oi| &old_range[oi]);
+    let in_order = !new_range
+        .iter()
+        .chain(next_block)
+        .chain(matched_old_blocks)
+        .any(is_order_sensitive);
     let deleted_between = |from: usize, to: usize| {
         (from..to)
             .filter(|&oi| matched_old[oi].is_none())
@@ -145,7 +139,7 @@ fn process_replace(old_range: &[Block], new_range: &[Block], results: &mut Vec<D
     // New blocks in order — Modified if matched, Added if unmatched.
     for (ni, new_b) in new_range.iter().enumerate() {
         let next_match = match upcoming.peek() {
-            Some(&oi) if next_old == old_range.len() || !affects_later_blocks(new_b) => oi,
+            Some(&oi) if in_order => oi,
             _ => old_range.len(),
         };
         results.extend(deleted_between(next_old, next_match));
@@ -168,89 +162,11 @@ fn process_replace(old_range: &[Block], new_range: &[Block], results: &mut Vec<D
     results.extend(deleted_between(next_old, old_range.len()));
 }
 
-/// Common block-level functions that never return a label. A function missing
-/// from this list only affects the order: deleted blocks go after the call.
-const NON_LABEL_FUNCTIONS: &[&str] = &[
-    "align",
-    "block",
-    "figure",
-    "grid",
-    "image",
-    "pagebreak",
-    "table",
-    "v",
-];
-
-/// True for a label literal and for code that may have a label as its value.
-fn may_be_label(block: &Block) -> bool {
-    match block {
-        Block::Paragraph { source_text } => TypstLabel::is_only(source_text),
-        Block::FuncCall { content } => typst_syntax::parse(content)
-            .cast::<Markup>()
-            .is_some_and(|markup| markup.exprs().any(may_give_label)),
-        _ => false,
-    }
-}
-
-/// True unless `expr` is known not to have a label as its value. The value of
-/// a variable or a user function is unknown here.
-fn may_give_label(expr: Expr) -> bool {
-    match expr {
-        Expr::LetBinding(_)
-        | Expr::SetRule(_)
-        | Expr::ShowRule(_)
-        | Expr::ModuleImport(_)
-        | Expr::ModuleInclude(_)
-        | Expr::Contextual(_) => false,
-        _ if is_assignment(expr) => false,
-        Expr::FuncCall(call) => {
-            // A call such as `#note[...]` shows its content.
-            let has_content = matches!(
-                call.args().items().last(),
-                Some(Arg::Pos(Expr::ContentBlock(_)))
-            );
-            !has_content
-                && !matches!(
-                    call.callee(),
-                    Expr::Ident(name) if NON_LABEL_FUNCTIONS.contains(&name.as_str())
-                )
-        }
-        _ => true,
-    }
-}
-
-/// True if `block` is code that can change how the blocks after it compile: it
-/// binds a name, adds a rule, or assigns to a variable.
-fn affects_later_blocks(block: &Block) -> bool {
-    let Block::FuncCall { content } = block else {
-        return false;
-    };
-    typst_syntax::parse(content)
-        .cast::<Markup>()
-        .is_some_and(|markup| {
-            markup.exprs().any(|expr| match expr {
-                Expr::LetBinding(_)
-                | Expr::ModuleImport(_)
-                | Expr::SetRule(_)
-                | Expr::ShowRule(_) => true,
-                _ => is_assignment(expr),
-            })
-        })
-}
-
-/// True for an assignment, also inside parentheses or a code block.
-fn is_assignment(expr: Expr) -> bool {
-    use BinOp::*;
-    match expr {
-        Expr::DestructAssignment(_) => true,
-        Expr::Binary(binary) => matches!(
-            binary.op(),
-            Assign | AddAssign | SubAssign | MulAssign | DivAssign
-        ),
-        Expr::Parenthesized(inner) => is_assignment(inner.expr()),
-        Expr::CodeBlock(block) => block.body().exprs().any(is_assignment),
-        _ => false,
-    }
+/// True for a label and for a block that may contain code, found by its `#`.
+/// Misses math that updates a state without one, such as `$total.update(x)$`.
+fn is_order_sensitive(block: &Block) -> bool {
+    block.signature().contains('#')
+        || matches!(block, Block::Paragraph { source_text } if TypstLabel::is_only(source_text))
 }
 
 /// Tokenize text for diffing: ASCII alphanumeric runs form word tokens,
@@ -554,7 +470,7 @@ mod tests {
         ];
 
         let mut results = Vec::new();
-        process_replace(&old, &new, &mut results);
+        process_replace(&old, &new, None, &mut results);
 
         // Should produce: Modified(A→A'), Added(X), Modified(B→B')
         // Not: Modified(A→A'), Modified(B→X), Added(B')
@@ -605,7 +521,7 @@ mod tests {
         ];
 
         let mut results = Vec::new();
-        process_replace(&old, &new, &mut results);
+        process_replace(&old, &new, None, &mut results);
 
         let modified_count = results
             .iter()
@@ -636,7 +552,7 @@ mod tests {
         }];
 
         let mut results = Vec::new();
-        process_replace(&old, &new, &mut results);
+        process_replace(&old, &new, None, &mut results);
 
         // With no similarity, should fall back to Deleted + Added.
         assert!(
@@ -666,7 +582,7 @@ mod tests {
         }];
 
         let mut results = Vec::new();
-        process_replace(&old, &new, &mut results);
+        process_replace(&old, &new, None, &mut results);
 
         assert!(
             !results

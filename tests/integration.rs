@@ -261,68 +261,6 @@ fn test_deleted_equation_stays_after_preceding_paragraph() {
     );
 }
 
-#[test]
-fn test_added_label_stays_attached_before_deleted_block() {
-    let old = "= Introduction\n\nRemoved text.\n";
-    let new = "= Introduction revised\n<intro>\n\nSee @intro.\n";
-    let output = run_diff(old, new);
-
-    let label = output.find("<intro>").unwrap();
-    let deleted = output.find("#diff-deleted[Removed text.]").unwrap();
-    assert!(
-        label < deleted,
-        "deleted block came between the heading and its label: {output}"
-    );
-}
-
-#[test]
-fn test_added_label_code_stays_attached_before_deleted_block() {
-    for code in [
-        "#label(\"intro\")",
-        "#std.label(\"intro\")",
-        "#(label(\"intro\"))",
-        "#intro-label",
-        "#my-label(\"intro\")",
-        "#if true { <intro> }",
-        "#{ let x = 1; <intro> }",
-    ] {
-        let old = "= Introduction\n\nRemoved text.\n";
-        let new = format!("= Introduction revised\n{code}\n\nSee @intro.\n");
-        let output = run_diff(old, &new);
-
-        let label = output.find(code).unwrap();
-        let deleted = output.find("#diff-deleted[Removed text.]").unwrap();
-        assert!(
-            label < deleted,
-            "deleted block came between the heading and its label: {output}"
-        );
-    }
-}
-
-#[test]
-fn test_deleted_block_stays_before_code_that_is_not_a_label() {
-    for code in [
-        // The deleted text calls the earlier `f`, so it must not go below this.
-        "#let f(x, y) = [#x#y]",
-        "#set text(size: 30pt)",
-        "#show: it => it",
-        "#context my-label",
-        "#figure[x]",
-        "#note[x]",
-    ] {
-        let old = format!("Kept text.\n\nRemoved #f(1).\n\n{code}\n");
-        let new = format!("Kept text.\n\n{code}\n");
-        let output = run_diff(&old, &new);
-
-        let deleted = output.find("#diff-deleted[Removed #f(1).]").unwrap();
-        let code = output.rfind(code).unwrap();
-        assert!(
-            deleted < code,
-            "deleted block moved below code that is not a label: {output}"
-        );
-    }
-}
-
 /// Assert that `first` comes before the last occurrence of `second`.
 fn assert_order(output: &str, first: &str, second: &str) {
     let first_at = output.find(first).unwrap();
@@ -334,55 +272,54 @@ fn assert_order(output: &str, first: &str, second: &str) {
 }
 
 #[test]
-fn test_deleted_block_stays_before_added_code_that_affects_it() {
+fn test_label_stays_attached_to_edited_heading() {
     for code in [
-        "#let f(x, y) = [#x#y]",
-        "#import \"lib.typ\": *",
-        "#(f = (x, y) => [#x#y])",
-        "#set heading(numbering: \"1.\")",
-        "#show heading: it => it.body",
+        "<intro>",
+        "#label(\"intro\")",
+        "#(label(\"intro\"))",
+        "#intro-label",
     ] {
-        // The deleted block is last, then between two edited paragraphs.
-        for (old_end, new_end) in [
-            ("", ""),
-            (
-                "\nThe closing words of it.\n",
-                "\nThe closing words of it all.\n",
-            ),
-        ] {
-            let start = "#let f(x) = [#x]\n\n";
-            let old = format!("{start}Intro text here.\n\nRemoved #f(1).\n{old_end}");
-            let new = format!("{start}{code}\n\nIntro text here now.\n{new_end}");
+        // The label is new, then unchanged.
+        for old_code in ["", code] {
+            let old = format!("= Introduction\n\nRemoved text.\n\n{old_code}\n");
+            let new = format!("= Introduction revised\n{code}\n");
             let output = run_diff(&old, &new);
-            assert_order(&output, "#diff-deleted[Removed #f(1).]", code);
+            assert_order(&output, "#diff-deleted[Removed text.]", "= Introduction");
         }
     }
 }
 
 #[test]
-fn test_deleted_block_stays_before_unchanged_assignment() {
-    for code in ["#(f = (x, y) => [#x#y])", "#{ f = (x, y) => [#x#y] }"] {
-        let start = "#let f(x) = [#x]\n\n";
-        let old = format!("{start}Removed #f(1).\n\n{code}\n");
+fn test_deleted_block_stays_before_unchanged_code() {
+    for code in ["#xs.pop()", "#(xs = ())", "#let xs = ()", "#{ xs = () }"] {
+        let start = "#let xs = (1,)\n\n";
+        let old = format!("{start}Value: #xs.at(0)\n\n{code}\n");
         let new = format!("{start}{code}\n");
         let output = run_diff(&old, &new);
-        assert_order(&output, "#diff-deleted[Removed #f(1).]", code);
+        assert_order(&output, "#diff-deleted[Value: #xs.at(0)]", code);
     }
 }
 
 #[test]
-fn test_label_moved_to_heading_stays_attached_before_deleted_blocks() {
-    let old = "= Introduction\n\nRemoved text.\n\n$ x $ <a>\n\nSee @a.\n";
-    let new = "= Introduction revised\n<a>\n\nSee @a.\n";
-    let output = run_diff(old, new);
+fn test_deleted_block_stays_before_code_in_edited_region() {
+    let deleted = "#diff-deleted[Value: #xs.at(0)]";
+    let start = "#let xs = (1,)\n\n";
+    let old = format!("{start}Intro text here.\n\nValue: #xs.at(0)\n");
 
-    let label = output.find("<a>").unwrap();
-    let text = output.find("#diff-deleted[Removed text.]").unwrap();
-    let equation = output.find("$ x $").unwrap();
-    assert!(
-        label < text && text < equation,
-        "deleted blocks came between the heading and its label: {output}"
-    );
+    // The code is a block of its own.
+    for code in ["#xs.pop()", "#(xs = ())", "#let xs = ()"] {
+        let new = format!("{start}{code}\n\nIntro text here now.\n");
+        assert_order(&run_diff(&old, &new), deleted, code);
+    }
+
+    // The code is inside the edited paragraph, in the new or the old text.
+    let new = format!("{start}Intro text here. #xs.pop()\n");
+    assert_order(&run_diff(&old, &new), deleted, "#xs.pop()");
+
+    let old = format!("{start}Intro text here. #xs.pop()\n\nRemoved words.\n");
+    let new = format!("{start}Intro text here.\n");
+    let output = run_diff(&old, &new);
+    assert_order(&output, "#diff-deleted[Removed words.]", "#xs.pop()");
 }
 
 #[test]
