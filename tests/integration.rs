@@ -42,6 +42,42 @@ fn test_heading_change() {
 }
 
 #[test]
+fn test_deleted_heading_does_not_number_full_rename() {
+    let setup = concat!(
+        "#set heading(numbering: \"1.\")\n",
+        "#let heading(..args) = [SHADOWED]\n",
+        "#let std = (heading: (..args) => [LOCAL-STD])\n\n",
+    );
+    let old = format!("{setup}= Old\n\nSome text.\n\n= Next\n\nMore text.\n");
+    let new = format!("{setup}= New\n\nSome text.\n\n= Next\n\nMore text.\n");
+    let output = run_diff(&old, &new);
+
+    assert!(
+        output.contains("#([= []].func())(depth: 1, numbering: none)[#diff-deleted[Old]]"),
+        "{output}"
+    );
+    assert!(output.contains("\n= #diff-added[New]\n"), "{output}");
+    assert!(output.contains("\n= Next\n"), "{output}");
+    assert!(parses(&output), "{output}");
+}
+
+#[test]
+fn test_deleted_heading_keeps_its_depth_and_escaping() {
+    let old = "= Parent\n\n== Obsolete @removed\n\n== Next\n";
+    let new = "= Parent\n\n== Next\n";
+    let output = run_diff(old, new);
+
+    assert!(
+        output.contains(
+            r"#([= []].func())(depth: 2, numbering: none)[#diff-deleted[Obsolete \@removed]]"
+        ),
+        "{output}"
+    );
+    assert!(output.contains("\n== Next\n"), "{output}");
+    assert!(parses(&output), "{output}");
+}
+
+#[test]
 fn test_paragraph_word_change() {
     let old = "= Title\n\nThis is the old text.\n";
     let new = "= Title\n\nThis is the new text.\n";

@@ -40,7 +40,7 @@ The quick red fox leaps over the lazy cat.
 Running `typdiff old.typ new.typ` produces:
 
 ```typst
-= #diff-deleted[Introduction]
+#([= []].func())(depth: 1, numbering: none)[#diff-deleted[Introduction]]
 
 = #diff-added[Background]
 
