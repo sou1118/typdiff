@@ -48,6 +48,7 @@ pub fn diff(old_blocks: &[Block], new_blocks: &[Block]) -> Vec<DiffResult> {
                 process_replace(
                     &old_blocks[old_index..(old_index + old_len)],
                     &new_blocks[new_index..(new_index + new_len)],
+                    new_blocks.get(new_index + new_len),
                     &mut results,
                 );
             }
@@ -67,7 +68,14 @@ fn text_similarity(a: &str, b: &str) -> f32 {
 /// Instead of pairing blocks by position, we compute similarity scores for all
 /// compatible pairs and greedily match the most similar ones first. This produces
 /// better word-level diffs when blocks are inserted or removed within a Replace region.
-fn process_replace(old_range: &[Block], new_range: &[Block], results: &mut Vec<DiffResult>) {
+///
+/// `next_block` is the new block that follows the region, if there is one.
+fn process_replace(
+    old_range: &[Block],
+    new_range: &[Block],
+    next_block: Option<&Block>,
+    results: &mut Vec<DiffResult>,
+) {
     // 1. Build candidate pairs with similarity scores.
     let mut candidates: Vec<(usize, usize, f32)> = Vec::new();
     for (oi, old_b) in old_range.iter().enumerate() {
@@ -107,17 +115,38 @@ fn process_replace(old_range: &[Block], new_range: &[Block], results: &mut Vec<D
         }
     }
 
-    // 3. Emit results in document order.
-    // First: unmatched old blocks as Deleted.
-    for (oi, old_b) in old_range.iter().enumerate() {
-        if matched_old[oi].is_none() {
-            results.push(DiffResult::Deleted(old_b.clone()));
-        }
-    }
+    // 3. Emit results. An unmatched old block goes out as Deleted just before
+    // the first new block that follows it: the next one matched to a later old
+    // block, or an added block in between.
+    //
+    // If there is code or a label in the region or just after it, all Deleted
+    // blocks go first instead. A deleted block must not move below code that can
+    // change what it evaluates to, or come between a block and its label.
+    let matched_old_blocks = matched_new.iter().flatten().map(|&oi| &old_range[oi]);
+    let in_order = !new_range
+        .iter()
+        .chain(next_block)
+        .chain(matched_old_blocks)
+        .any(is_order_sensitive);
+    let deleted_between = |from: usize, to: usize| {
+        (from..to)
+            .filter(|&oi| matched_old[oi].is_none())
+            .map(|oi| DiffResult::Deleted(old_range[oi].clone()))
+    };
+    let mut next_old = 0;
+    let mut upcoming = matched_new.iter().copied().flatten().peekable();
 
-    // Then: new blocks in order — Modified if matched, Added if unmatched.
+    // New blocks in order — Modified if matched, Added if unmatched.
     for (ni, new_b) in new_range.iter().enumerate() {
+        let next_match = match upcoming.peek() {
+            Some(&oi) if in_order => oi,
+            _ => old_range.len(),
+        };
+        results.extend(deleted_between(next_old, next_match));
+        next_old = next_old.max(next_match);
+
         if let Some(oi) = matched_new[ni] {
+            upcoming.next();
             let old_b = &old_range[oi];
             let old_text = old_b.diff_text().unwrap();
             let new_text = new_b.diff_text().unwrap();
@@ -130,6 +159,14 @@ fn process_replace(old_range: &[Block], new_range: &[Block], results: &mut Vec<D
             results.push(DiffResult::Added(new_b.clone()));
         }
     }
+    results.extend(deleted_between(next_old, old_range.len()));
+}
+
+/// True for a label and for a block that may contain code, found by its `#`.
+/// Misses math that updates a state without one, such as `$total.update(x)$`.
+fn is_order_sensitive(block: &Block) -> bool {
+    block.signature().contains('#')
+        || matches!(block, Block::Paragraph { source_text } if TypstLabel::is_only(source_text))
 }
 
 /// Tokenize text for diffing: ASCII alphanumeric runs form word tokens,
@@ -433,7 +470,7 @@ mod tests {
         ];
 
         let mut results = Vec::new();
-        process_replace(&old, &new, &mut results);
+        process_replace(&old, &new, None, &mut results);
 
         // Should produce: Modified(A→A'), Added(X), Modified(B→B')
         // Not: Modified(A→A'), Modified(B→X), Added(B')
@@ -484,7 +521,7 @@ mod tests {
         ];
 
         let mut results = Vec::new();
-        process_replace(&old, &new, &mut results);
+        process_replace(&old, &new, None, &mut results);
 
         let modified_count = results
             .iter()
@@ -515,7 +552,7 @@ mod tests {
         }];
 
         let mut results = Vec::new();
-        process_replace(&old, &new, &mut results);
+        process_replace(&old, &new, None, &mut results);
 
         // With no similarity, should fall back to Deleted + Added.
         assert!(
@@ -545,7 +582,7 @@ mod tests {
         }];
 
         let mut results = Vec::new();
-        process_replace(&old, &new, &mut results);
+        process_replace(&old, &new, None, &mut results);
 
         assert!(
             !results

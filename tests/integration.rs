@@ -315,6 +315,81 @@ fn test_deleted_equation_survives_shadowed_math() {
 }
 
 #[test]
+fn test_deleted_equation_stays_after_preceding_paragraph() {
+    let old = "The model is defined below.\n\n$ x = 1 $\n";
+    let new = "The model is defined here.\n";
+    let output = run_diff(old, new);
+
+    let paragraph = output.find("#diff-added[here]").unwrap();
+    let equation = output.find("$ x = 1 $").unwrap();
+    assert!(
+        paragraph < equation,
+        "deleted equation moved above the paragraph before it: {output}"
+    );
+}
+
+/// Assert that `first` comes before the last occurrence of `second`.
+fn assert_order(output: &str, first: &str, second: &str) {
+    let first_at = output.find(first).unwrap();
+    let second_at = output.rfind(second).unwrap();
+    assert!(
+        first_at < second_at,
+        "expected {first:?} before {second:?}: {output}"
+    );
+}
+
+#[test]
+fn test_label_stays_attached_to_edited_heading() {
+    for code in [
+        "<intro>",
+        "#label(\"intro\")",
+        "#(label(\"intro\"))",
+        "#intro-label",
+    ] {
+        // The label is new, then unchanged.
+        for old_code in ["", code] {
+            let old = format!("= Introduction\n\nRemoved text.\n\n{old_code}\n");
+            let new = format!("= Introduction revised\n{code}\n");
+            let output = run_diff(&old, &new);
+            assert_order(&output, "#diff-deleted[Removed text.]", "= Introduction");
+        }
+    }
+}
+
+#[test]
+fn test_deleted_block_stays_before_unchanged_code() {
+    for code in ["#xs.pop()", "#(xs = ())", "#let xs = ()", "#{ xs = () }"] {
+        let start = "#let xs = (1,)\n\n";
+        let old = format!("{start}Value: #xs.at(0)\n\n{code}\n");
+        let new = format!("{start}{code}\n");
+        let output = run_diff(&old, &new);
+        assert_order(&output, "#diff-deleted[Value: #xs.at(0)]", code);
+    }
+}
+
+#[test]
+fn test_deleted_block_stays_before_code_in_edited_region() {
+    let deleted = "#diff-deleted[Value: #xs.at(0)]";
+    let start = "#let xs = (1,)\n\n";
+    let old = format!("{start}Intro text here.\n\nValue: #xs.at(0)\n");
+
+    // The code is a block of its own.
+    for code in ["#xs.pop()", "#(xs = ())", "#let xs = ()"] {
+        let new = format!("{start}{code}\n\nIntro text here now.\n");
+        assert_order(&run_diff(&old, &new), deleted, code);
+    }
+
+    // The code is inside the edited paragraph, in the new or the old text.
+    let new = format!("{start}Intro text here. #xs.pop()\n");
+    assert_order(&run_diff(&old, &new), deleted, "#xs.pop()");
+
+    let old = format!("{start}Intro text here. #xs.pop()\n\nRemoved words.\n");
+    let new = format!("{start}Intro text here.\n");
+    let output = run_diff(&old, &new);
+    assert_order(&output, "#diff-deleted[Removed words.]", "#xs.pop()");
+}
+
+#[test]
 fn test_label_after_changed_equation_stays_on_equation() {
     let old = "#set math.equation(numbering: \"(1)\")\n\n$ x = 1 $ <eq-main>\n\nSee @eq-main.\n";
     let new = "#set math.equation(numbering: \"(1)\")\n\n$ x = 2 $ <eq-main>\n\nSee @eq-main.\n";
