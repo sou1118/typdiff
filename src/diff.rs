@@ -1,6 +1,6 @@
 use similar::{Algorithm, ChangeTag, DiffOp, TextDiff};
 
-use crate::{Block, DiffResult, DiffSpan, SpanTag, TypstLabel};
+use crate::{Block, DiffResult, DiffSpan, SpanTag, TypstLabel, TypstRaw};
 
 /// Diff two sequences of blocks, returning a list of diff results.
 ///
@@ -174,9 +174,9 @@ fn is_order_sensitive(block: &Block) -> bool {
 /// individual single-character token.
 ///
 /// Typst code expressions (`#func[...]`, `#func(...)`), references (`@label`),
-/// labels (`<label>`), inline equations (`$...$`), and escape sequences
-/// (`\x`) are treated as atomic tokens so the diff never fragments valid
-/// Typst syntax.
+/// labels (`<label>`), inline equations (`$...$`), raw text (`` `code` ``),
+/// and escape sequences (`\x`) are treated as atomic tokens so the diff never
+/// fragments valid Typst syntax.
 ///
 /// This gives word-level granularity for Latin text while allowing
 /// character-level precision for CJK text (which has no whitespace boundaries).
@@ -246,6 +246,14 @@ fn tokenize_mixed(s: &str) -> Vec<&str> {
                 }
             }
             tokens.push(&s[start..i]);
+        } else if c == '`' {
+            // Raw text is literal, so it must never be split: a diff call
+            // written inside the backticks is printed as characters rather
+            // than run, and a backtick parted from its partner leaves the raw
+            // element unterminated.
+            let start = i;
+            i += TypstRaw::end(&s[i..]).unwrap_or(c_len);
+            tokens.push(&s[start..i]);
         } else if c == '<' {
             let start = i;
             if let Some(end) = TypstLabel::end(&s[start..]) {
@@ -292,6 +300,15 @@ fn skip_balanced(s: &str, start: usize, open: char, close: char) -> usize {
                 i += next.len_utf8();
             }
             continue;
+        }
+        if c == '`' && open == '[' {
+            // A content block is markup, where raw text is literal: a bracket
+            // inside it does not count. Inside `(...)` a backtick sits in a
+            // string, so pairing it with another could step past the `)`.
+            if let Some(end) = TypstRaw::end(&s[i..]) {
+                i += end;
+                continue;
+            }
         }
         if c == open {
             depth += 1;
@@ -643,8 +660,28 @@ mod tests {
 
     #[test]
     fn test_tokenize_unclosed_dollar_is_single_token() {
+        let tokens = tokenize_mixed("Costs $5 now");
+        assert_eq!(tokens, vec!["Costs", " ", "$", "5", " ", "now"]);
+    }
+
+    #[test]
+    fn test_tokenize_dollar_inside_raw_stays_in_raw() {
         let tokens = tokenize_mixed("Use `$HOME` now");
-        assert_eq!(tokens, vec!["Use", " ", "`", "$", "HOME", "`", " ", "now"]);
+        assert_eq!(tokens, vec!["Use", " ", "`$HOME`", " ", "now"]);
+    }
+
+    #[test]
+    fn test_tokenize_bracket_in_raw_inside_content_block() {
+        let tokens = tokenize_mixed("#emph[`a]b`] x");
+        assert_eq!(tokens, vec!["#emph[`a]b`]", " ", "x"]);
+    }
+
+    #[test]
+    fn test_tokenize_backtick_in_code_string_is_not_raw() {
+        // The backtick is inside a string argument, so it must not pair with
+        // the raw text after the call and carry the `)` along.
+        let tokens = tokenize_mixed("#f(\"`\") x `y`");
+        assert_eq!(tokens, vec!["#f(\"`\")", " ", "x", " ", "`y`"]);
     }
 
     #[test]

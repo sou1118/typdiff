@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use crate::{Block, BlockKind, DiffResult, DiffSpan, SpanTag, TypstLabel};
+use crate::{Block, BlockKind, DiffResult, DiffSpan, SpanTag, TypstLabel, TypstRaw};
 
 const PREAMBLE: &str = r##"#let diff-added(body) = {
   set text(fill: rgb("#0000ff"))
@@ -280,6 +280,10 @@ fn write_enum_prefix(number: Option<usize>, out: &mut String) {
 /// - Unbalanced `]` is escaped as `\]`.
 /// - Backslash escapes already in the source are passed through as-is, so an
 ///   escaped character is not escaped a second time.
+/// - Raw text is copied through untouched, since none of the above is markup
+///   inside backticks. An unpaired backtick is escaped, except inside a string
+///   literal (`` #text("`") ``), where it is plain text and a string has no
+///   `` \` `` escape.
 /// - If the content ends with an odd number of backslashes, a trailing space is
 ///   appended to prevent the closing `]` from being interpreted as `\]`.
 /// - When `escape_refs` is true, `@` is escaped as `\@` and `<` is escaped
@@ -291,8 +295,31 @@ fn escape_content(s: &str, escape_refs: bool) -> String {
     let mut result = String::with_capacity(s.len());
     let mut depth: i32 = 0;
     let mut chars = s.char_indices();
+    let mut skip_to = 0;
+    let strings = string_literal_ranges(s);
+    let in_string = |i: usize| strings.iter().any(|r| r.contains(&i));
     while let Some((i, ch)) = chars.next() {
+        if i < skip_to {
+            continue;
+        }
         match ch {
+            // In a string a backtick is plain text, and there is no `` \` `` escape.
+            '`' if in_string(i) => result.push(ch),
+            // Raw text is literal all the way to its closing backticks, so
+            // nothing inside it needs escaping and escaping it would show the
+            // backslashes on the page.
+            '`' => match TypstRaw::end(&s[i..]) {
+                Some(end) => {
+                    result.push_str(&s[i..i + end]);
+                    skip_to = i + end;
+                }
+                // A backtick parted from its partner would open raw text that
+                // never closes, so keep it literal.
+                None => {
+                    result.push('\\');
+                    result.push(ch);
+                }
+            },
             // An escape sequence is already literal; copy it through whole so
             // the escaped character is not treated as markup below.
             '\\' => {
@@ -337,6 +364,25 @@ fn escape_content(s: &str, escape_refs: bool) -> String {
     result
 }
 
+/// Byte ranges of the string literals in `s` (`` #text("`") ``), as Typst
+/// parses them. A string with a syntax error, such as one cut off by the end of `s`,
+/// is left out.
+fn string_literal_ranges(s: &str) -> Vec<std::ops::Range<usize>> {
+    fn walk(node: &typst_syntax::LinkedNode, out: &mut Vec<std::ops::Range<usize>>) {
+        if node.kind() == typst_syntax::SyntaxKind::Str && !node.erroneous() {
+            out.push(node.range());
+            return;
+        }
+        for child in node.children() {
+            walk(&child, out);
+        }
+    }
+    let root = typst_syntax::parse(s);
+    let mut out = Vec::new();
+    walk(&typst_syntax::LinkedNode::new(&root), &mut out);
+    out
+}
+
 /// True when `label_start` points at the `<` in the first argument to `#ref(...)`.
 fn is_ref_label_arg(s: &str, label_start: usize) -> bool {
     // First require a real Typst label literal. Then look left: the first
@@ -365,6 +411,21 @@ mod tests {
     #[test]
     fn test_escape_content_unbalanced_bracket() {
         assert_eq!(escape_content("a ] b", false), "a \\] b");
+    }
+
+    #[test]
+    fn test_escape_content_unpaired_backtick_in_markup_is_escaped() {
+        assert_eq!(escape_content("a ` b", false), "a \\` b");
+    }
+
+    #[test]
+    fn test_escape_content_backtick_in_code_string_is_kept() {
+        // A string has no `` \` `` escape, so Typst would print the backslash.
+        let s = "Use #text(\"`\") here.";
+        assert_eq!(escape_content(s, false), s);
+        // Nor may it pair with a backtick outside the string.
+        let s = "#text(\"`\") and `x`";
+        assert_eq!(escape_content(s, false), s);
     }
 
     #[test]

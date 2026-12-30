@@ -263,6 +263,100 @@ fn test_render_body_omits_preamble() {
 }
 
 #[test]
+fn test_raw_span_is_replaced_whole() {
+    // A diff call written between the backticks is printed as characters
+    // rather than run, since raw text is literal.
+    let old = "Walk at `ttIdx` until the `last_tile` bit.\n";
+    let new = "Walk at `tpIdx` until the `last` bit.\n";
+    let output = run_diff(old, new);
+
+    assert!(
+        output.contains("#diff-deleted[`ttIdx`]#diff-added[`tpIdx`]"),
+        "the raw span should be wrapped whole: {output}"
+    );
+    assert!(
+        output.contains("#diff-deleted[`last_tile`]#diff-added[`last`]"),
+        "output: {output}"
+    );
+}
+
+#[test]
+fn test_raw_content_is_not_escaped() {
+    // Inside backticks a `]` does not close the caller's content block and a
+    // backslash is not an escape, so escaping there both is needless and puts
+    // stray characters on the page.
+    let old = "Use `a]b` and `*` here.\n";
+    let new = "Use `zzz` and `*` here.\n";
+    let output = run_diff(old, new);
+
+    assert!(output.contains("#diff-deleted[`a]b`]"), "output: {output}");
+    assert!(!output.contains("\\]b"), "output: {output}");
+    assert!(!output.contains("\\*"), "output: {output}");
+}
+
+#[test]
+fn test_escaped_backtick_does_not_open_raw_text() {
+    // `` \` `` is a literal backtick. Reading it as an opening delimiter shifts
+    // every raw boundary after it and splits the next real raw span.
+    let old = "a \\` b `code` c\n";
+    let new = "a \\` b `xxxx` d\n";
+    let output = run_diff(old, new);
+
+    assert!(
+        output.contains("#diff-deleted[`code`]#diff-added[`xxxx`]"),
+        "the raw span after an escaped backtick must stay intact: {output}"
+    );
+}
+
+#[test]
+fn test_dollar_in_raw_does_not_open_an_equation() {
+    // Issue #58: the `$` inside the backticks used to be read as the start of
+    // an equation that ran on to the `$` of `$x$`, splitting both the raw and
+    // the equation delimiters across the diff calls.
+    let old = "Use `$HOME` and $x$ here.\n";
+    let new = "Use `$PATH` and $y$ here.\n";
+    let output = run_diff(old, new);
+
+    assert!(
+        output.contains(
+            "Use #diff-deleted[`$HOME`]#diff-added[`$PATH`] and \
+             #diff-deleted[$x$]#diff-added[$y$] here."
+        ),
+        "raw text and the equation must each be diffed whole: {output}"
+    );
+    assert!(parses(&output), "output must compile: {output}");
+}
+
+#[test]
+fn test_bracket_in_raw_does_not_end_a_content_block() {
+    // The `]` inside `` `a]b` `` is literal. Taking it as the end of the
+    // `#emph[...]` block left the raw's closing backtick to pair with the
+    // opening backtick of `` `code` ``, swallowing the changed word.
+    let old = "Start #emph[`a]b`] old end `code`.\n";
+    let new = "Start #emph[`a]b`] new end `code`.\n";
+    let output = run_diff(old, new);
+
+    assert!(
+        output.contains("Start #emph[`a]b`] #diff-deleted[old]#diff-added[new] end `code`."),
+        "only the changed word should be marked: {output}"
+    );
+    assert!(parses(&output), "output must compile: {output}");
+}
+
+#[test]
+fn test_backtick_in_added_code_string_is_kept() {
+    // Escaping the backtick as `` \` `` would put the backslash on the page,
+    // since a string has no such escape.
+    let output = run_diff("First.\n", "First.\n\nUse #text(\"`\") here.\n");
+
+    assert!(
+        output.contains("#diff-added[Use #text(\"`\") here.]"),
+        "the string must be copied unchanged: {output}"
+    );
+    assert!(parses(&output), "output must compile: {output}");
+}
+
+#[test]
 fn test_indented_line_comment_does_not_split_paragraph() {
     let old = "First sentence.\n  // indented comment\nSecond sentence.\n";
     let new = "First sentence.\n  // indented comment\nSecond sentence changed.\n";
