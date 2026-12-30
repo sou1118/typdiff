@@ -251,6 +251,23 @@ fn test_existing_escaped_at_is_not_double_escaped_on_deleted_side() {
 }
 
 #[test]
+fn test_escape_sequence_is_not_split_across_a_diff_call() {
+    // The diff boundary would otherwise fall inside `\]`, stranding the
+    // backslash at the end of the unchanged text where it escapes the `#` of
+    // the call that follows, printing "#diff-deleted[...]" as plain text.
+    let old = "\\[x\\] [grp]\n";
+    let new = "\\[x\\]\n";
+    let output = run_diff(old, new);
+
+    assert!(
+        !output.contains("\\#diff-deleted"),
+        "a stranded backslash must not escape the call: {output}"
+    );
+    assert!(output.contains("\\[x\\]#diff-deleted["), "output: {output}");
+    assert!(parses(&output), "output must compile: {output}");
+}
+
+#[test]
 fn test_render_body_omits_preamble() {
     let old_blocks = parse("Old text.\n");
     let new_blocks = parse("New text.\n");
